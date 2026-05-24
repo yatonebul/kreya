@@ -510,13 +510,26 @@ export async function sendConversationStarters(to: string, name: string) {
     to,
     type: 'interactive',
     interactive: {
-      type: 'button',
+      type: 'list',
       body: { text: body },
+      footer: { text: 'Tap below to choose' },
       action: {
-        buttons: [
-          { type: 'reply', reply: { id: 'create_post',   title: '✨ Create a post' } },
-          { type: 'reply', reply: { id: 'check_status',  title: '📋 Check status' } },
-          { type: 'reply', reply: { id: 'visit_dashboard', title: '📊 Dashboard' } },
+        button: 'Options',
+        sections: [
+          {
+            title: 'Create',
+            rows: [
+              { id: 'create_post',   title: '✨ Create a post',  description: 'Photo, voice note, or text → I draft it' },
+              { id: 'create_video',  title: '🎬 Make a video',   description: 'Describe it and I generate a short clip' },
+            ],
+          },
+          {
+            title: 'Manage',
+            rows: [
+              { id: 'check_status',    title: '📋 Check status',  description: 'See your pending and scheduled posts' },
+              { id: 'visit_dashboard', title: '📊 Dashboard',     description: 'Open Kreya on the web' },
+            ],
+          },
         ],
       },
     },

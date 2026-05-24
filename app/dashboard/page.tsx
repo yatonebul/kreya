@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createHash } from 'crypto';
 import { MobileBottomNav } from '@/app/_components/mobile-bottom-nav';
 import { WaButton } from '@/app/_components/wa-button';
+import { VideoGenerator } from '@/app/_components/video-generator';
 
 export const dynamic = 'force-dynamic';
 
@@ -171,6 +172,8 @@ export default async function DashboardPage() {
           <StatCard label="Pending review"   value={stats.pending}   color="var(--gold)" />
           <StatCard label="Scheduled"        value={stats.scheduled} color="var(--coral)" />
         </div>
+
+        <VideoGenerator />
 
         {/* Queued posts */}
         {queued.length > 0 && (

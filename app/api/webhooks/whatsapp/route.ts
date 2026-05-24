@@ -16,6 +16,7 @@ import { downloadAndHostMedia } from '@/lib/whatsapp-media';
 import { transcribeVoice } from '@/lib/transcribe';
 import { handleOnboarding } from '@/lib/whatsapp-onboarding';
 import { getProfileContextForPhone, updateActiveBrandProfile } from '@/lib/brand-profile';
+import { enhanceVideoPrompt } from '@/lib/video-prompt';
 import { hasScheduleIntent, parseScheduleTime, formatScheduleConfirmation } from '@/lib/schedule-parser';
 import { findBestTimeForUser, nextOccurrenceOfBestTime, type BestTime } from '@/lib/best-time';
 import { adminUrlToken, createWaMagicToken } from '@/lib/session';
@@ -171,6 +172,7 @@ async function processWebhook(body: any) {
         if (isJournalListCommand(txt)){ await handleJournalList(from);                         return; }
         if (isJournalCommand(txt))    { await handleJournalArm(from);                          return; }
         if (isCreatePostCommand(txt))  { await handleCreatePostIntent(from);                   return; }
+        if (isVideoGenerationCommand(txt)) { await handleVideoGenerationStart(from, txt); return; }
         const journalIdx = parseJournalUseCommand(txt);
         if (journalIdx !== null)      { await handleJournalUse(from, journalIdx);              return; }
         const searchTopic = parseSearchCommand(txt);
@@ -181,6 +183,25 @@ async function processWebhook(body: any) {
         if (useHandle)                { await handleUseAccount(from, useHandle);               return; }
         const profileEdit = parseProfileUpdate(txt);
         if (profileEdit)              { await handleProfileUpdate(from, profileEdit);          return; }
+      }
+
+      // ── Awaiting video prompt (from "Make a video" button) ────────────
+      const awaitingVideoPrompt = await getAwaitingVideoPrompt(from);
+      if (awaitingVideoPrompt) {
+        if (messageType === 'text') {
+          await handleVideoPromptCapture(from, message.text.body, awaitingVideoPrompt.id);
+          return;
+        }
+        if (messageType === 'audio') {
+          await sendText(from, '🎙️ Transcribing your video idea…');
+          try {
+            const transcript = await transcribeVoice(message.audio?.id, message.audio?.mime_type ?? 'audio/ogg');
+            await handleVideoPromptCapture(from, transcript, awaitingVideoPrompt.id);
+          } catch {
+            await sendText(from, "🎙️ Couldn't transcribe — please type your video description instead.");
+          }
+          return;
+        }
       }
 
       // ── Explicit edit states — checked FIRST so stale carousel sessions
@@ -829,6 +850,10 @@ async function handleButtonReply(from: string, action: string, postId: string | 
   // Conversation starters
   if (action === 'create_post') {
     await sendText(from, "✨ I'm ready — send a voice note, photo, video, or one line and I'll write your next post.");
+    return;
+  }
+  if (action === 'create_video') {
+    await handleVideoGenerationStart(from);
     return;
   }
   if (action === 'check_status') {
@@ -1577,6 +1602,15 @@ function isAccountsCommand(text: string): boolean {
 
 function isCreatePostCommand(text: string): boolean {
   return /^(\/create|create\s+(a\s+)?post|new\s+post|start\s+post|make\s+post|write\s+post|draft)[!?.\s]*$/i.test(text.trim());
+}
+
+function isVideoGenerationCommand(text: string): boolean {
+  return /^(\/video|make\s*(me\s*)?(a\s+)?video|generate\s*(a\s+)?video|create\s*(a\s+)?video|ai\s+video)[!?.\s]*$/i.test(text.trim());
+}
+
+function parseInlineVideoPrompt(text: string): string | null {
+  const m = text.trim().match(/^(?:make\s*(?:me\s*)?(?:a\s+)?video\s+(?:of|about|showing)\s+|generate\s*(?:a\s+)?video\s+(?:of|about|showing)\s+|video\s+(?:of|about)\s+)(.+)$/i);
+  return m ? m[1].trim() : null;
 }
 
 function parseSearchCommand(text: string): string | null {
@@ -3827,4 +3861,139 @@ async function handleGreeting(from: string) {
 
   await sendText(from, `${igLine}\n\n🔗 Your account: ${APP_URL}/account?phone=${encodeURIComponent(from)}`);
   await sendConversationStarters(from, name);
+}
+
+// ── AI Video Generation (AIMLAPI) ──────────────────────────────────────────
+
+const AIMLAPI_BASE     = 'https://api.aimlapi.com';
+const AIMLAPI_MODEL    = 'wan-2.2-plus';
+const AIMLAPI_FALLBACK = 'minimax/video-01';
+
+async function getAwaitingVideoPrompt(phone: string) {
+  const variants = phoneVariants(phone);
+  const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { data } = await getSupabase()
+    .from('video_generations')
+    .select('id, created_at')
+    .in('whatsapp_phone', variants)
+    .eq('status', 'awaiting_prompt')
+    .gt('created_at', cutoff)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data;
+}
+
+async function handleVideoGenerationStart(from: string, inlineText?: string) {
+  const inlinePrompt = inlineText ? parseInlineVideoPrompt(inlineText) : null;
+
+  if (inlinePrompt) {
+    await sendText(from, `🎬 Got it — generating a video for: _"${inlinePrompt.slice(0, 80)}"_\n\nThis usually takes 1–3 minutes. I'll send it as soon as it's ready.`);
+    await submitVideoGeneration(from, inlinePrompt);
+    return;
+  }
+
+  const supabase = getSupabase();
+  await supabase.from('video_generations').insert({
+    whatsapp_phone: from,
+    prompt: '',
+    status: 'awaiting_prompt',
+    platform_targets: ['instagram'],
+  });
+
+  await sendText(from, '🎬 *Describe your video* — voice note or text.\n\nFor example: _"A barista making latte art in a cozy morning café"_\n\nI\'ll generate a 5-second clip and send it back.');
+}
+
+async function handleVideoPromptCapture(from: string, text: string, awaitingRowId: string) {
+  const supabase = getSupabase();
+  await supabase.from('video_generations').delete().eq('id', awaitingRowId);
+
+  await sendText(from, `🎬 Generating your video: _"${text.trim().slice(0, 80)}"_\n\nThis usually takes 1–3 minutes. I'll message you when it's ready.`);
+  await submitVideoGeneration(from, text.trim());
+}
+
+async function submitVideoGeneration(from: string, rawPrompt: string) {
+  const supabase = getSupabase();
+  const variants = phoneVariants(from);
+  const month = new Date().toISOString().slice(0, 7);
+
+  const { data: profile } = await supabase
+    .from('user_profiles')
+    .select('plan, aimlapi_credits_used, aimlapi_credits_reset')
+    .in('whatsapp_phone', variants)
+    .maybeSingle();
+
+  const plan = profile?.plan ?? 'free';
+  const limit = plan === 'pro' || plan === 'agency' ? 50 : 5;
+  let used = profile?.aimlapi_credits_used ?? 0;
+
+  if ((profile?.aimlapi_credits_reset ?? '') !== month) {
+    used = 0;
+    await supabase.from('user_profiles')
+      .update({ aimlapi_credits_used: 0, aimlapi_credits_reset: month })
+      .in('whatsapp_phone', variants);
+  }
+
+  if (used >= limit) {
+    await sendText(from, `⏳ You've used all ${limit} video credits this month. Resets on the 1st — hang tight!`);
+    return;
+  }
+
+  const { prompt, negative_prompt } = enhanceVideoPrompt(rawPrompt, ['instagram']);
+
+  const { data: row } = await supabase
+    .from('video_generations')
+    .insert({
+      whatsapp_phone: from,
+      prompt: rawPrompt,
+      enhanced_prompt: prompt,
+      platform_targets: ['instagram'],
+      status: 'pending',
+      model_used: AIMLAPI_MODEL,
+    })
+    .select('id')
+    .single();
+
+  if (!row) {
+    await sendText(from, '⚠️ Something went wrong. Try again in a moment.');
+    return;
+  }
+
+  let model = AIMLAPI_MODEL;
+  let res = await fetch(`${AIMLAPI_BASE}/v2/video/generations`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.AIMLAPI_KEY!}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, prompt, negative_prompt, aspect_ratio: '9:16', duration: 5 }),
+  });
+  let data: { id?: string } = await res.json().catch(() => ({}));
+
+  if (res.status === 429) {
+    await supabase.from('video_generations').update({ status: 'failed', error_message: 'queue_full' }).eq('id', row.id);
+    await sendText(from, '⏳ Video queue is busy right now. Try again in a minute — your credit wasn\'t used.');
+    return;
+  }
+
+  if (!data?.id) {
+    model = AIMLAPI_FALLBACK;
+    res = await fetch(`${AIMLAPI_BASE}/v2/video/generations`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.AIMLAPI_KEY!}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, prompt, negative_prompt, aspect_ratio: '9:16', duration: 5 }),
+    });
+    data = await res.json().catch(() => ({}));
+  }
+
+  if (!data?.id) {
+    await supabase.from('video_generations').update({ status: 'failed', error_message: JSON.stringify(data).slice(0, 500) }).eq('id', row.id);
+    await sendText(from, '⚠️ Video generation failed. Your credit wasn\'t used — try again later.');
+    return;
+  }
+
+  await supabase.from('video_generations')
+    .update({ generation_id: data.id, status: 'generating', model_used: model, credits_used: 1 })
+    .eq('id', row.id);
+
+  await supabase.from('user_profiles')
+    .update({ aimlapi_credits_used: used + 1, aimlapi_credits_reset: month })
+    .in('whatsapp_phone', variants);
 }

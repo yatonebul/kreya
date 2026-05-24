@@ -139,7 +139,7 @@ export async function publishStoryToInstagram(
       action: 'publish_instagram_story',
       status: 'success',
       details: { post_id: publishData.id, source: 'whatsapp', is_video: isVideo, whatsapp_phone: whatsappPhone },
-    }).catch(() => {});
+    }).then(null, () => {});
 
     return { postId: publishData.id, status: 'success', postUrl: permalinkData.permalink, surface: 'story' };
   } catch (error: any) {
@@ -148,7 +148,7 @@ export async function publishStoryToInstagram(
       action: 'publish_instagram_story',
       status: 'failed',
       details: { error: error.message, source: 'whatsapp', whatsapp_phone: whatsappPhone },
-    }).catch(() => {});
+    }).then(null, () => {});
     throw error;
   }
 }
@@ -254,7 +254,7 @@ export async function publishToInstagram(
       action: 'publish_instagram',
       status: 'success',
       details: { post_id: publishData.id, caption, source: 'whatsapp', is_video: isVideo, surface, whatsapp_phone: whatsappPhone },
-    }).catch(() => {});
+    }).then(null, () => {});
 
     return { postId: publishData.id, status: 'success', postUrl, surface };
   } catch (error: any) {
@@ -263,7 +263,7 @@ export async function publishToInstagram(
       action: 'publish_instagram',
       status: 'failed',
       details: { error: error.message, source: 'whatsapp', surface, whatsapp_phone: whatsappPhone },
-    }).catch(() => {});
+    }).then(null, () => {});
     throw error;
   }
 }
@@ -405,7 +405,7 @@ export async function publishCarouselToInstagram(
         slide_count: items.length,
         whatsapp_phone: whatsappPhone,
       },
-    }).catch(() => {});
+    }).then(null, () => {});
 
     return { postId: publishData.id, status: 'success', postUrl: permalinkData.permalink };
   } catch (error: any) {
@@ -414,7 +414,7 @@ export async function publishCarouselToInstagram(
       action: 'publish_instagram_carousel',
       status: 'failed',
       details: { error: error.message, source: 'whatsapp', whatsapp_phone: whatsappPhone, slide_count: items.length },
-    }).catch(() => {});
+    }).then(null, () => {});
     throw error;
   }
 }
