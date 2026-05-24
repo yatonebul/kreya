@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
     action: 'disconnect_instagram',
     status: 'success',
     details: { account_name: target.account_name, instagram_user_id, whatsapp_phone: phone },
-  }).catch(() => {});
+  }).then(null, () => {});
 
   const { error: deleteErr } = await supabase
     .from('instagram_accounts')

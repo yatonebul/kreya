@@ -160,7 +160,7 @@ export class FacebookAdapter implements SocialAdapter {
         action:  'publish_facebook',
         status:  'success',
         details: { post_id: postId, surface, whatsapp_phone: whatsappPhone },
-      }).catch(() => {});
+      }).then(null, () => {});
 
       return { platform: 'facebook', postId, postUrl, status: 'published' };
     } catch (err: any) {
@@ -168,7 +168,7 @@ export class FacebookAdapter implements SocialAdapter {
         action:  'publish_facebook',
         status:  'failed',
         details: { error: err.message, whatsapp_phone: whatsappPhone },
-      }).catch(() => {});
+      }).then(null, () => {});
       return { platform: 'facebook', postId: '', status: 'failed', error: err.message };
     }
   }

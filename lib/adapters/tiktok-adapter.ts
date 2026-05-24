@@ -151,7 +151,7 @@ export class TikTokAdapter implements SocialAdapter {
         action: 'publish_tiktok',
         status: 'success',
         details: { publish_id: publishId, whatsapp_phone: whatsappPhone },
-      }).catch(() => {});
+      }).then(null, () => {});
 
       return { platform: 'tiktok', postId: publishId, status: 'published' };
     } catch (err: any) {
@@ -159,7 +159,7 @@ export class TikTokAdapter implements SocialAdapter {
         action: 'publish_tiktok',
         status: 'failed',
         details: { error: err.message, whatsapp_phone: whatsappPhone },
-      }).catch(() => {});
+      }).then(null, () => {});
       return { platform: 'tiktok', postId: '', status: 'failed', error: err.message };
     }
   }
