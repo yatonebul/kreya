@@ -62,6 +62,9 @@ export default function ReelEditor({ params, searchParams }: PageProps) {
   const [dragIdx,          setDragIdx]          = useState<number | null>(null);
   const [noTimeline,       setNoTimeline]       = useState(false);
   const [previewHasCaption, setPreviewHasCaption] = useState(false);
+  const [videoGenOpen,      setVideoGenOpen]      = useState(false);
+  const [videoGenPrompt,    setVideoGenPrompt]    = useState('');
+  const [videoGenStatus,    setVideoGenStatus]    = useState<'idle' | 'generating' | 'done' | 'error'>('idle');
 
   const videoRef            = useRef<HTMLVideoElement>(null);
   const renderStartUrlRef   = useRef<string>('');
@@ -218,6 +221,39 @@ export default function ReelEditor({ params, searchParams }: PageProps) {
     let t = 0;
     const reordered = clips.map(c => { const next = { ...c, startTime: t }; t += c.duration; return next; });
     setTimeline({ ...timeline, tracks: { ...timeline.tracks, video: reordered } });
+  }
+
+  async function startVideoGen() {
+    if (!videoGenPrompt.trim()) return;
+    setVideoGenStatus('generating');
+    try {
+      const res = await fetch('/api/video/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: videoGenPrompt, platform_targets: ['instagram'] }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setVideoGenStatus('error'); return; }
+      pollVideoGen(data.db_id);
+    } catch { setVideoGenStatus('error'); }
+  }
+
+  function pollVideoGen(dbId: string) {
+    const iv = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/video/status?db_id=${dbId}`);
+        const data = await res.json();
+        if (data.status === 'completed' && data.video_url) {
+          clearInterval(iv);
+          setVideoGenStatus('done');
+          setPreviewUrl(data.video_url);
+          if (videoRef.current) { videoRef.current.load(); videoRef.current.play().catch(() => {}); }
+        } else if (data.status === 'failed') {
+          clearInterval(iv);
+          setVideoGenStatus('error');
+        }
+      } catch { /* keep polling */ }
+    }, 8000);
   }
 
   const cssFilter = COLOR_GRADES[selectedGrade];
@@ -401,6 +437,52 @@ export default function ReelEditor({ params, searchParams }: PageProps) {
               </button>
             ))}
           </div>
+        </section>
+
+        {/* AI Video Generation */}
+        <section>
+          <button onClick={() => setVideoGenOpen(!videoGenOpen)}
+            className="flex items-center gap-2 w-full text-left"
+            type="button">
+            <h2 className="text-sm font-semibold" style={{ color: 'rgba(255,255,255,.5)', letterSpacing: '0.08em', textTransform: 'uppercase', fontFamily: 'Space Mono, monospace' }}>
+              AI Video
+            </h2>
+            <span style={{ color: 'rgba(255,255,255,.3)', fontSize: '0.75rem' }}>{videoGenOpen ? '▾' : '▸'}</span>
+          </button>
+          {videoGenOpen && (
+            <div className="mt-3 flex flex-col gap-3">
+              <textarea
+                value={videoGenPrompt}
+                onChange={e => setVideoGenPrompt(e.target.value)}
+                placeholder="Describe the video you want… e.g. 'Coffee being poured in slow motion'"
+                rows={2}
+                className="w-full rounded-xl px-3 py-2 text-sm resize-none outline-none"
+                style={{ background: '#171430', color: '#fff', border: '1px solid rgba(255,255,255,.1)' }}
+              />
+              {videoGenStatus === 'idle' && (
+                <button onClick={startVideoGen} disabled={!videoGenPrompt.trim()}
+                  className="self-start px-4 py-2 rounded-xl text-sm font-semibold transition-opacity disabled:opacity-40"
+                  style={{ background: '#FF4F3B', color: '#fff', fontFamily: 'Syne, sans-serif' }}>
+                  Generate &amp; Replace Video
+                </button>
+              )}
+              {videoGenStatus === 'generating' && (
+                <div className="flex items-center gap-2 text-sm" style={{ color: 'rgba(255,255,255,.6)' }}>
+                  <span className="inline-block w-2 h-2 rounded-full animate-pulse" style={{ background: '#FF4F3B' }} />
+                  Generating… this takes 1–3 min
+                </div>
+              )}
+              {videoGenStatus === 'done' && (
+                <p className="text-xs" style={{ color: '#00E5A0' }}>Video replaced in preview above.</p>
+              )}
+              {videoGenStatus === 'error' && (
+                <p className="text-xs" style={{ color: '#FF6B8A' }}>
+                  Generation failed.
+                  <button onClick={() => setVideoGenStatus('idle')} className="underline ml-1">Try again</button>
+                </p>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Caption on video */}
